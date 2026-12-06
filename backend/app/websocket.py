@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 import socketio
 import asyncio
+import time
 from typing import Dict, List, Set, Tuple
 from datetime import datetime
 
 from .game_manager import game_manager, GamePhase, normalize_answer, select_non_repeating_questions
+from .profanity import contains_profanity
 from .curriculum import (
     ALL_THEMES_SLUG,
     validate_grade_and_theme,
@@ -16,6 +18,7 @@ from .database import SessionLocal
 from .models import Question, GameStats, QuestionStats, UserSeenQuestion
 from .auth import (
     create_user,
+    claim_student_name,
     get_user_by_id,
     get_user_by_username,
     update_username,
@@ -25,13 +28,17 @@ from .auth import (
     update_user_stats_after_game,
 )
 
-# Create Socket.IO server
+# Create Socket.IO server with faster disconnect detection
 sio = socketio.AsyncServer(
     async_mode='asgi',
     cors_allowed_origins='*',
+    ping_interval=10,
+    ping_timeout=10,
     logger=False,
     engineio_logger=False
 )
+
+_stale_reaper_task: asyncio.Task = None
 
 # Track which room each socket is in
 socket_rooms: Dict[str, str] = {}  # socket_id -> room_code
@@ -263,60 +270,30 @@ async def connect(sid, environ):
 
 @sio.on('register_user')
 async def handle_register_user(sid, data):
-    """Register a new user account"""
-    username = data.get('username', '').strip()
-
-    if not username or len(username) < 3:
-        await sio.emit('register_error', {
-            'message': 'Kullanıcı adı en az 3 karakter olmalıdır!'
-        }, room=sid)
-        return
-
-    if len(username) > 50:
-        await sio.emit('register_error', {
-            'message': 'Kullanıcı adı en fazla 50 karakter olabilir!'
-        }, room=sid)
-        return
-
-    db = SessionLocal()
-    try:
-        user = create_user(db, username)
-        if not user:
-            await sio.emit('register_error', {
-                'message': 'Bu kullanıcı adı zaten kullanılıyor!'
-            }, room=sid)
-            return
-
-        socket_users[sid] = user.user_id
-        current_room = get_player_room(sid)
-        if current_room and sid in current_room.players:
-            current_room.players[sid].user_id = user.user_id
-
-        await sio.emit('register_success', {
-            'user_id': user.user_id,
-            'username': user.username
-        }, room=sid)
-    finally:
-        db.close()
+    """Self-registration is disabled: students must use teacher-issued unique codes."""
+    await sio.emit('register_error', {
+        'message': 'Kayıt işlemi öğretmen tarafından admin panelinden yapılır. Lütfen öğretmeninizin verdiği giriş kodunu kullanın.'
+    }, room=sid)
 
 
 @sio.on('login_user')
 async def handle_login_user(sid, data):
-    """Login with user_id or username"""
-    user_id = data.get('user_id')
-    username = data.get('username')
+    """Login strictly with teacher-issued unique student code"""
+    raw_user_id = data.get('user_id')
+    try:
+        user_id = int(str(raw_user_id).strip())
+    except (TypeError, ValueError):
+        await sio.emit('login_error', {
+            'message': 'Lütfen öğretmeninizin verdiği geçerli giriş kodunu girin!'
+        }, room=sid)
+        return
 
     db = SessionLocal()
     try:
-        user = None
-        if user_id:
-            user = get_user_by_id(db, user_id)
-        elif username:
-            user = get_user_by_username(db, username)
-
-        if not user:
+        user = get_user_by_id(db, user_id)
+        if not user or not user.is_active:
             await sio.emit('login_error', {
-                'message': 'Kullanıcı bulunamadı!'
+                'message': 'Giriş kodu bulunamadı! Lütfen öğretmeninizden aldığınız kodu kontrol edin.'
             }, room=sid)
             return
 
@@ -328,7 +305,48 @@ async def handle_login_user(sid, data):
 
         await sio.emit('login_success', {
             'user_id': user.user_id,
-            'username': user.username
+            'username': user.username,
+            'needs_name': bool(user.needs_name),
+            'class_label': user.class_label
+        }, room=sid)
+    finally:
+        db.close()
+
+
+@sio.on('claim_student_name')
+async def handle_claim_student_name(sid, data):
+    """Allow an unnamed teacher-issued code to set its student name once on first login"""
+    if sid not in socket_users:
+        await sio.emit('name_claim_error', {
+            'message': 'Önce öğretmeninizin verdiği kodla giriş yapmalısınız!'
+        }, room=sid)
+        return
+
+    raw_name = (data.get('username') or '').strip()
+    if len(raw_name) < 2 or len(raw_name) > 50:
+        await sio.emit('name_claim_error', {
+            'message': 'Adınız en az 2, en fazla 50 karakter olmalıdır!'
+        }, room=sid)
+        return
+
+    if contains_profanity(raw_name):
+        await sio.emit('name_claim_error', {
+            'message': 'Uygunsuz ifade içeren bir isim kullanılamaz! Lütfen gerçek adınızı yazın.'
+        }, room=sid)
+        return
+
+    user_id = socket_users[sid]
+    db = SessionLocal()
+    try:
+        ok, result = claim_student_name(db, user_id, raw_name)
+        if not ok:
+            await sio.emit('name_claim_error', {'message': result}, room=sid)
+            return
+
+        await sio.emit('name_claim_success', {
+            'user_id': user_id,
+            'username': result,
+            'needs_name': False
         }, room=sid)
     finally:
         db.close()
@@ -336,7 +354,7 @@ async def handle_login_user(sid, data):
 
 @sio.on('change_username')
 async def handle_change_username(sid, data):
-    """Change user's username"""
+    """Change user's username (profanity filtered)"""
     new_username = data.get('new_username', '').strip()
 
     if sid not in socket_users:
@@ -345,9 +363,15 @@ async def handle_change_username(sid, data):
         }, room=sid)
         return
 
-    if not new_username or len(new_username) < 3:
+    if not new_username or len(new_username) < 2 or len(new_username) > 50:
         await sio.emit('username_change_error', {
-            'message': 'Kullanıcı adı en az 3 karakter olmalıdır!'
+            'message': 'Kullanıcı adı en az 2, en fazla 50 karakter olmalıdır!'
+        }, room=sid)
+        return
+
+    if contains_profanity(new_username):
+        await sio.emit('username_change_error', {
+            'message': 'Uygunsuz ifade içeren bir kullanıcı adı seçilemez!'
         }, room=sid)
         return
 
@@ -416,8 +440,54 @@ async def handle_get_user_stats(sid, data):
         db.close()
 
 
+async def _after_player_removed(room_code: str, room):
+    """Handle room cleanup or phase advancement after a player leaves, disconnects, or is kicked."""
+    if not room:
+        return
+
+    if len(room.players) == 0:
+        cancel_all_room_tasks(room_code)
+        game_manager.reset_room(room_code)
+        return
+
+    active_phases = (
+        GamePhase.SUBMITTING_FAKE,
+        GamePhase.VOTING,
+        GamePhase.SHOWING_RESULTS,
+        GamePhase.FINAL_TEST,
+    )
+    if room.phase in active_phases:
+        if len(room.players) < 2:
+            cancel_all_room_tasks(room_code)
+            room = game_manager.reset_room_keep_players(room_code)
+            await sio.emit('returned_to_lobby', {
+                'message': 'Masada yeterli oyuncu kalmadığı için bekleme masasına dönüldü.',
+                'room_state': room.to_dict()
+            }, room=room_code)
+            return
+
+        advanced_to = room.check_advance_after_player_removal()
+        if advanced_to == GamePhase.VOTING.value:
+            cancel_room_task(room_code, 'auto_force_fake')
+            current_round = room.rounds[room.current_round]
+            await sio.emit('voting_phase', {
+                'options': current_round.all_options,
+                'question': current_round.question_text
+            }, room=room_code)
+            create_room_task(room_code, 'auto_force_votes', auto_force_votes(room_code))
+        elif advanced_to == GamePhase.SHOWING_RESULTS.value:
+            cancel_room_task(room_code, 'auto_force_votes')
+            current_round = room.rounds[room.current_round]
+            results = _build_round_results(room, current_round)
+            await sio.emit('round_results', results, room=room_code)
+            create_room_task(room_code, 'auto_next_round', auto_next_round(room_code))
+        elif advanced_to == GamePhase.GAME_OVER.value:
+            cancel_room_task(room_code, 'auto_finish_final_test')
+            await show_final_results(room)
+
+
 async def remove_disconnected_player(sid: str, room_code: str):
-    """Remove player after disconnect timeout"""
+    """Remove player after disconnect timeout and unblock any stalled phase."""
     await asyncio.sleep(15)
 
     room = game_manager.get_room(room_code)
@@ -432,9 +502,50 @@ async def remove_disconnected_player(sid: str, room_code: str):
                 'room_state': room.to_dict()
             }, room=room_code)
 
-            if len(room.players) == 0:
+            await _after_player_removed(room_code, room)
+
+
+async def _stale_room_reaper_loop():
+    """Periodically clean up idle waiting/finished rooms and all-disconnected ghost rooms."""
+    IDLE_WAITING_SECONDS = 15 * 60  # 15 minutes
+    ALL_DISCONNECTED_SECONDS = 30
+
+    while True:
+        await asyncio.sleep(60)
+        now = time.time()
+        for room_code, room in list(game_manager.rooms.items()):
+            if not room.players:
+                continue
+
+            all_disconnected = all(not p.is_connected for p in room.players.values())
+            idle_for = now - room.last_activity
+
+            should_reset = False
+            reason_msg = ''
+            if all_disconnected and idle_for >= ALL_DISCONNECTED_SECONDS:
+                should_reset = True
+                reason_msg = 'Bağlantı koptuğu için masa otomatik temizlendi.'
+            elif room.phase in (GamePhase.WAITING, GamePhase.GAME_OVER) and idle_for >= IDLE_WAITING_SECONDS:
+                should_reset = True
+                reason_msg = 'Masa uzun süre boşta kaldığı için otomatik sıfırlandı.'
+
+            if should_reset:
                 cancel_all_room_tasks(room_code)
+                await sio.emit('room_reset', {'message': reason_msg}, room=room_code)
+                for p_sid in [s for s, code in list(socket_rooms.items()) if code == room_code]:
+                    try:
+                        await sio.leave_room(p_sid, room_code)
+                    except Exception:
+                        pass
+                    socket_rooms.pop(p_sid, None)
                 game_manager.reset_room(room_code)
+
+
+def start_stale_room_reaper():
+    """Ensure the background stale-room reaper task is running."""
+    global _stale_reaper_task
+    if _stale_reaper_task is None or _stale_reaper_task.done():
+        _stale_reaper_task = asyncio.create_task(_stale_room_reaper_loop())
 
 
 @sio.event
@@ -449,7 +560,8 @@ async def disconnect(sid):
         if room and sid in room.players:
             player_name = room.players[sid].name
 
-            if room.phase == GamePhase.WAITING:
+            # Immediately remove in WAITING and GAME_OVER phases so tables never linger
+            if room.phase in (GamePhase.WAITING, GamePhase.GAME_OVER):
                 room.remove_player(sid)
 
                 await sio.emit('player_left', {
@@ -463,6 +575,7 @@ async def disconnect(sid):
                     game_manager.reset_room(room_code)
             else:
                 room.players[sid].is_connected = False
+                room.touch()
 
                 await sio.emit('player_disconnected', {
                     'player_id': sid,
@@ -478,16 +591,72 @@ async def disconnect(sid):
 
 @sio.on('join_game')
 async def handle_join_game(sid, data):
-    """Join a specific game room with selected grade and theme"""
-    player_name = data.get('player_name', 'Misafir').strip() or 'Misafir'
+    """Join a specific game table using teacher-issued unique student code"""
     room_code = data.get('room_code', 'ALI_KUSCU')
     grade = data.get('grade')
     theme = data.get('theme')
 
+    # Verify teacher-issued student code (from active socket session or payload user_id)
+    user_id = socket_users.get(sid)
+    if not user_id and data.get('user_id'):
+        try:
+            user_id = int(str(data.get('user_id')).strip())
+        except (TypeError, ValueError):
+            user_id = None
+
+    if not user_id:
+        await sio.emit('error', {
+            'message': 'Oyuna katılmak için öğretmeninizin verdiği giriş kodunu girmelisiniz!'
+        }, room=sid)
+        return
+
+    db = SessionLocal()
+    try:
+        user = get_user_by_id(db, user_id)
+        if not user or not user.is_active:
+            await sio.emit('error', {
+                'message': 'Geçersiz giriş kodu! Lütfen öğretmeninizden aldığınız kodu kontrol edin.'
+            }, room=sid)
+            return
+
+        if user.needs_name:
+            await sio.emit('error', {
+                'message': 'Masaya katılmadan önce adınızı belirlemelisiniz!'
+            }, room=sid)
+            return
+
+        player_name = user.username
+        socket_users[sid] = user.user_id
+    finally:
+        db.close()
+
+    if contains_profanity(player_name):
+        await sio.emit('error', {
+            'message': 'Uygunsuz ifade içeren bir isimle masaya katılamazsınız!'
+        }, room=sid)
+        return
+
+    # Prevent same student code from actively sitting in two places simultaneously
+    for other_code, other_room in game_manager.rooms.items():
+        for other_sid, other_player in list(other_room.players.items()):
+            if other_player.user_id == user_id and other_sid != sid:
+                if other_player.is_connected:
+                    await sio.emit('error', {
+                        'message': 'Bu giriş kodu şu anda başka bir masada/cihazda aktif! Aynı kodla aynı anda iki kişi giremez.'
+                    }, room=sid)
+                    return
+                # Clean up stale disconnected ghost of the same student
+                cancel_room_task(other_code, f'remove_player_{other_sid}')
+                other_room.remove_player(other_sid)
+                socket_rooms.pop(other_sid, None)
+                if len(other_room.players) == 0:
+                    cancel_all_room_tasks(other_code)
+                    game_manager.reset_room(other_code)
+
     room = game_manager.get_room(room_code)
 
     if not room:
-        await sio.emit('error', {'message': 'Oda bulunamadı!'}, room=sid)
+        await sio.emit('error', {'message': 'Masa bulunamadı!'}, room=sid)
         return
 
     if room.phase != GamePhase.WAITING:
@@ -515,7 +684,7 @@ async def handle_join_game(sid, data):
             room_topic = get_topic_info(room.grade, room.theme)
             topic_label = room_topic['label'] if room_topic else ''
             await sio.emit('error', {
-                'message': f'Bu odada farklı bir bölüm/tema oynanıyor ({topic_label}). Lütfen boş bir oda veya aynı temadaki odayı seçin.'
+                'message': f'Bu masada farklı bir bölüm/tema oynanıyor ({topic_label}). Lütfen boş bir masa veya aynı temadaki masayı seçin.'
             }, room=sid)
             return
 
@@ -526,7 +695,7 @@ async def handle_join_game(sid, data):
             old_room = game_manager.get_room(old_room_code)
             if old_room and sid in old_room.players:
                 if old_room.phase != GamePhase.WAITING and old_room.phase != GamePhase.GAME_OVER:
-                    await sio.emit('error', {'message': 'Oyun devam ederken oda değiştiremezsiniz!'}, room=sid)
+                    await sio.emit('error', {'message': 'Oyun devam ederken masa değiştiremezsiniz!'}, room=sid)
                     return
 
                 old_player_name = old_room.players[sid].name
@@ -545,8 +714,7 @@ async def handle_join_game(sid, data):
     existing_names = [p.name.lower() for p in room.players.values()]
     if player_name.lower() in existing_names:
         await sio.emit('name_taken', {
-            'message': 'Bu isim zaten kullanılıyor! Lütfen farklı bir isim seçin.',
-            'suggested_name': f"{player_name}{len(room.players) + 1}"
+            'message': 'Bu isim bu masada zaten bulunuyor!'
         }, room=sid)
         return
 
@@ -554,16 +722,13 @@ async def handle_join_game(sid, data):
     success = room.add_player(sid, player_name)
 
     if not success:
-        await sio.emit('error', {'message': 'Oda dolu! (Maksimum 4 oyuncu)'}, room=sid)
+        await sio.emit('error', {'message': 'Masa dolu! (Maksimum 4 oyuncu)'}, room=sid)
         return
 
     if was_empty and validated_grade:
         room.set_topic(validated_grade, validated_theme)
 
-    if sid in socket_users:
-        room.players[sid].user_id = socket_users[sid]
-    else:
-        room.players[sid].guest_seen_questions = _sanitize_guest_seen(data.get('guest_seen_questions'))
+    room.players[sid].user_id = user_id
 
     socket_rooms[sid] = room_code
     await sio.enter_room(sid, room.room_code)
@@ -708,7 +873,12 @@ async def handle_submit_fake_answer(sid, data):
     success, reason = room.submit_fake_answer(sid, fake_answer)
 
     if not success:
-        if reason == 'correct_answer':
+        if reason == 'profanity':
+            await sio.emit('answer_rejected', {
+                'reason': 'profanity',
+                'message': 'Uygunsuz ifade kullanılamaz! Lütfen farklı bir yanıltıcı cevap yazın.'
+            }, room=sid)
+        elif reason == 'correct_answer':
             await sio.emit('answer_rejected', {
                 'reason': 'correct_answer',
                 'message': 'Bu yanıt şıklara zaten eklendi! Farklı bir yanıt deneyin.'
@@ -1101,6 +1271,55 @@ async def handle_finish_game(sid, data):
     pass
 
 
+@sio.on('kick_player')
+async def handle_kick_player(sid, data):
+    """Host kicks a player from the table (works both in lobby and mid-game)."""
+    room_code = socket_rooms.get(sid)
+    if not room_code:
+        await sio.emit('error', {'message': 'Bir masada değilsiniz!'}, room=sid)
+        return
+
+    room = game_manager.get_room(room_code)
+    if not room:
+        return
+
+    if not room.players.get(sid) or not room.players[sid].is_host:
+        await sio.emit('error', {'message': 'Sadece oyun yöneticisi oyuncu atabilir!'}, room=sid)
+        return
+
+    target_sid = data.get('target_socket_id')
+    if not target_sid or target_sid not in room.players:
+        await sio.emit('error', {'message': 'Oyuncu masada bulunamadı!'}, room=sid)
+        return
+
+    if target_sid == sid:
+        await sio.emit('error', {'message': 'Kendinizi masadan atamazsınız!'}, room=sid)
+        return
+
+    target_name = room.players[target_sid].name
+    cancel_room_task(room_code, f'remove_player_{target_sid}')
+    room.remove_player(target_sid)
+
+    try:
+        await sio.leave_room(target_sid, room_code)
+    except Exception:
+        pass
+    socket_rooms.pop(target_sid, None)
+
+    await sio.emit('kicked_from_room', {
+        'message': 'Oyun yöneticisi tarafından masadan çıkarıldınız.'
+    }, room=target_sid)
+
+    await sio.emit('player_left', {
+        'player_id': target_sid,
+        'player_name': target_name,
+        'kicked': True,
+        'room_state': room.to_dict()
+    }, room=room_code)
+
+    await _after_player_removed(room_code, room)
+
+
 @sio.on('leave_room')
 async def handle_leave_room(sid, data):
     """Player leaves room"""
@@ -1109,6 +1328,7 @@ async def handle_leave_room(sid, data):
         room = game_manager.get_room(room_code)
         if room and sid in room.players:
             player_name = room.players[sid].name
+            cancel_room_task(room_code, f'remove_player_{sid}')
             room.remove_player(sid)
 
             await sio.emit('player_left', {
@@ -1117,11 +1337,12 @@ async def handle_leave_room(sid, data):
                 'room_state': room.to_dict()
             }, room=room.room_code)
 
-            if len(room.players) == 0:
-                cancel_all_room_tasks(room_code)
-                game_manager.reset_room(room_code)
+            await _after_player_removed(room_code, room)
 
-        await sio.leave_room(sid, room_code)
+        try:
+            await sio.leave_room(sid, room_code)
+        except Exception:
+            pass
 
         if sid in socket_rooms:
             del socket_rooms[sid]

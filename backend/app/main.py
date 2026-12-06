@@ -3,11 +3,13 @@ from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel
 
 from .database import get_db, init_db
 from .models import Question, Theme, GameStats, QuestionStats, User, UserStats, UserSeenQuestion
+from .auth import create_student_codes_bulk
+from .profanity import contains_profanity
 from .curriculum import (
     get_curriculum,
     validate_grade_and_theme,
@@ -74,6 +76,13 @@ class ThemeUpdate(BaseModel):
 
 class ThemeMove(BaseModel):
     direction: str  # "up" | "down"
+
+
+class GenerateStudentCodesRequest(BaseModel):
+    mode: str = "count"  # "count" | "names"
+    count: Optional[int] = None
+    names: Optional[List[str]] = None
+    class_label: Optional[str] = None
 
 
 class GameStatsResponse(BaseModel):
@@ -544,6 +553,39 @@ async def get_rooms():
     return game_manager.get_all_rooms()
 
 
+@app.post("/api/rooms/reset-all")
+async def reset_all_rooms():
+    """Admin: Tüm 20 masayı tek tıkla boşalt (tüm oyuncuları çıkar ve tüm masaları sıfırla)"""
+    from .game_manager import game_manager
+    from .websocket import sio, socket_rooms, cancel_all_room_tasks
+
+    cleared_rooms = 0
+    for room_code, room in list(game_manager.rooms.items()):
+        had_players_or_active = len(room.players) > 0 or room.phase.value != "waiting"
+        cancel_all_room_tasks(room_code)
+
+        if had_players_or_active:
+            cleared_rooms += 1
+            await sio.emit('room_reset', {
+                'message': 'Tüm masalar yönetici tarafından boşaltıldı. Ana sayfaya yönlendiriliyorsunuz...'
+            }, room=room_code)
+
+        players_to_remove = [sid for sid, code in list(socket_rooms.items()) if code == room_code]
+        for player_sid in players_to_remove:
+            try:
+                await sio.leave_room(player_sid, room_code)
+            except Exception:
+                pass
+            socket_rooms.pop(player_sid, None)
+
+        game_manager.reset_room(room_code)
+
+    return {
+        "message": f"Tüm masalar boşaltıldı ({cleared_rooms} aktif masa temizlendi)",
+        "cleared_rooms": cleared_rooms
+    }
+
+
 @app.post("/api/rooms/{room_code}/reset")
 async def reset_room(room_code: str):
     """Admin: Odayı zorla sıfırla (tüm oyuncuları çıkar ve odayı temizle)"""
@@ -576,14 +618,16 @@ async def reset_room(room_code: str):
 
 @app.get("/api/users")
 async def get_users(db: Session = Depends(get_db)):
-    """Tüm kullanıcıları listele (Admin için)"""
-    users = db.query(User).join(UserStats).order_by(User.user_id.desc()).all()
+    """Tüm kullanıcıları (öğrenci kodlarını) listele (Admin için)"""
+    users = db.query(User).outerjoin(UserStats).order_by(User.id.desc()).all()
 
     result = []
     for user in users:
         result.append({
             'user_id': user.user_id,
             'username': user.username,
+            'class_label': user.class_label,
+            'needs_name': bool(user.needs_name),
             'created_at': user.created_at.isoformat() if user.created_at else None,
             'last_login': user.last_login.isoformat() if user.last_login else None,
             'stats': {
@@ -597,6 +641,60 @@ async def get_users(db: Session = Depends(get_db)):
         })
 
     return result
+
+
+@app.post("/api/users/generate", status_code=201)
+async def generate_student_codes(
+    payload: GenerateStudentCodesRequest,
+    db: Session = Depends(get_db)
+):
+    """Admin: Öğrenciler için tekil (unique) 6 haneli giriş kodları üret"""
+    if payload.mode == "names":
+        raw_names = payload.names or []
+        cleaned_names = []
+        skipped_profanity = []
+        for raw in raw_names:
+            name = " ".join(raw.strip().split())
+            if not name:
+                continue
+            if contains_profanity(name):
+                skipped_profanity.append(f'"{name}" (uygunsuz ifade)')
+            else:
+                cleaned_names.append(name)
+
+        if not cleaned_names and not skipped_profanity:
+            raise HTTPException(status_code=400, detail="En az bir öğrenci adı girmelisiniz!")
+
+        created, skipped = create_student_codes_bulk(
+            db,
+            names=cleaned_names,
+            class_label=payload.class_label
+        )
+        all_skipped = skipped_profanity + skipped
+    elif payload.mode == "count":
+        if not payload.count or payload.count < 1 or payload.count > 100:
+            raise HTTPException(status_code=400, detail="Kod adedi 1 ile 100 arasında olmalıdır!")
+        created, all_skipped = create_student_codes_bulk(
+            db,
+            count=payload.count,
+            class_label=payload.class_label
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Geçersiz kod üretim modu!")
+
+    return {
+        "created": [
+            {
+                "user_id": u.user_id,
+                "username": u.username,
+                "class_label": u.class_label,
+                "needs_name": bool(u.needs_name),
+            }
+            for u in created
+        ],
+        "skipped": all_skipped,
+        "count": len(created),
+    }
 
 
 @app.delete("/api/users/{user_id}")
@@ -674,6 +772,8 @@ async def startup_event():
             db.commit()
     finally:
         db.close()
+    from .websocket import start_stale_room_reaper
+    start_stale_room_reaper()
     print("Sunucu hazir!")
 
 

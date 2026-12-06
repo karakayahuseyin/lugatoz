@@ -70,6 +70,15 @@
     socketManager.emit('start_game', {});
   }
 
+  function kickPlayer(player) {
+    if (!confirm(`"${player.name}" oyuncusunu masadan atmak istediğinizden emin misiniz?`)) {
+      return;
+    }
+    socketManager.emit('kick_player', {
+      target_socket_id: player.socket_id
+    });
+  }
+
   function leaveRoom() {
     socketManager.emit('leave_room', {});
     socketManager.clearRoomInfo();
@@ -203,13 +212,22 @@
     <div class="grid grid-cols-2 gap-3">
       {#each $gameState.players as player}
         {@const colors = getPlayerColor(player.color)}
-        <div class="bg-gradient-to-r {colors.gradient} p-4 rounded-lg border-2 {colors.border}">
+        <div class="bg-gradient-to-r {colors.gradient} p-4 rounded-lg border-2 {colors.border} relative">
           <div class="text-center">
             <div class="font-semibold {colors.text}">{player.name}</div>
             {#if player.is_host}
               <span class="{colors.badge} text-white text-xs px-2 py-1 rounded-full font-bold inline-block mt-2">
                 OYUN YÖNETİCİSİ
               </span>
+            {:else if $gameState.isHost}
+              <button
+                type="button"
+                on:click={() => kickPlayer(player)}
+                class="mt-2 bg-red-500 hover:bg-red-600 text-white text-xs px-3 py-1 rounded-full font-bold transition-colors"
+                title="Oyuncuyu masadan at"
+              >
+                ✕ At
+              </button>
             {/if}
           </div>
         </div>

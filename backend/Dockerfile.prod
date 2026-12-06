@@ -21,5 +21,5 @@ USER appuser
 # Port
 EXPOSE 8000
 
-# Production server ba_lat
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# Tek worker: bellek içi Socket.IO ve masa durumunun tutarlı kalması için
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

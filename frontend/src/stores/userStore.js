@@ -1,10 +1,11 @@
 import { writable } from 'svelte/store';
 
-// User authentication store
 function createUserStore() {
   const { subscribe, set, update } = writable({
     userId: null,
     username: null,
+    needsName: false,
+    classLabel: null,
     isLoggedIn: false
   });
 
@@ -13,28 +14,53 @@ function createUserStore() {
     set,
     update,
 
-    // Login user
-    login: (userId, username) => {
-      const userData = { userId, username, isLoggedIn: true };
+    login: (userId, username, needsName = false, classLabel = null) => {
+      const userData = {
+        userId,
+        username,
+        needsName: Boolean(needsName),
+        classLabel: classLabel || null,
+        isLoggedIn: true
+      };
       set(userData);
-      // Save to localStorage
       localStorage.setItem('lugatoz_user', JSON.stringify(userData));
     },
 
-    // Logout user
+    claimName: (username) => {
+      update((state) => {
+        const next = { ...state, username, needsName: false };
+        localStorage.setItem('lugatoz_user', JSON.stringify(next));
+        return next;
+      });
+    },
+
     logout: () => {
-      set({ userId: null, username: null, isLoggedIn: false });
+      set({
+        userId: null,
+        username: null,
+        needsName: false,
+        classLabel: null,
+        isLoggedIn: false
+      });
       localStorage.removeItem('lugatoz_user');
     },
 
-    // Load user from localStorage
     loadFromStorage: () => {
       const stored = localStorage.getItem('lugatoz_user');
       if (stored) {
         try {
           const userData = JSON.parse(stored);
-          set(userData);
-          return userData;
+          if (userData && userData.userId) {
+            const normalized = {
+              userId: userData.userId,
+              username: userData.username || '',
+              needsName: Boolean(userData.needsName),
+              classLabel: userData.classLabel || null,
+              isLoggedIn: true
+            };
+            set(normalized);
+            return normalized;
+          }
         } catch (e) {
           localStorage.removeItem('lugatoz_user');
         }
@@ -42,10 +68,9 @@ function createUserStore() {
       return null;
     },
 
-    // Update username
     updateUsername: (newUsername) => {
-      update(state => {
-        const newState = { ...state, username: newUsername };
+      update((state) => {
+        const newState = { ...state, username: newUsername, needsName: false };
         localStorage.setItem('lugatoz_user', JSON.stringify(newState));
         return newState;
       });

@@ -12,5 +12,5 @@ COPY . .
 # Port
 EXPOSE 8000
 
-# Sunucuyu ba_lat (production için workers kullan)
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--reload"]
+# Tek worker: bellek içi Socket.IO ve masa durumunun tutarlı kalması için
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

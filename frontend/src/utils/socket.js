@@ -32,7 +32,15 @@ class SocketManager {
 
       if (this.lastRoomCode && this.lastPlayerName && this.isReconnecting) {
         setTimeout(() => {
+          let storedUserId = null;
+          try {
+            const raw = localStorage.getItem('lugatoz_user');
+            if (raw) storedUserId = JSON.parse(raw)?.userId || null;
+          } catch (e) {
+            storedUserId = null;
+          }
           this.socket.emit('join_game', {
+            user_id: storedUserId,
             player_name: this.lastPlayerName,
             room_code: this.lastRoomCode,
             grade: this.lastGrade,

@@ -39,7 +39,10 @@
   }
 
   function handleAnswerRejected(data) {
-    if (data.reason === 'correct_answer') {
+    if (data.reason === 'profanity') {
+      notifications.error(data.message || 'Uygunsuz ifade kullanılamaz! Lütfen farklı bir cevap yazın.');
+      fakeAnswer = '';
+    } else if (data.reason === 'correct_answer') {
       notifications.info(data.message || 'Bu yanıt şıklara zaten eklendi! Farklı bir yanıt deneyin.');
       fakeAnswer = '';
     } else if (data.reason === 'unacceptable_answer') {

@@ -23,6 +23,14 @@
   let selectedGrade = null;
   let selectedTheme = null;
   let showRoomSelection = false;
+  let showHostKickModal = false;
+
+  $: activeGamePhases = ['submitting_fake', 'voting', 'showing_results', 'final_test', 'game_over'];
+  $: canShowMidgameKick =
+    currentRoute === 'game' &&
+    $gameState.isHost &&
+    activeGamePhases.includes($gameState.phase) &&
+    $gameState.players.some((p) => p.socket_id !== $gameState.playerId);
 
   function checkRoute() {
     const hash = window.location.hash;
@@ -47,6 +55,22 @@
         } catch (e) {
           // Invalid stored data
         }
+      }
+    });
+
+    socket.on('login_success', (data) => {
+      userStore.login(data.user_id, data.username, data.needs_name, data.class_label);
+      if (!data.needs_name) {
+        playerName = data.username;
+      }
+    });
+
+    socket.on('login_error', () => {
+      // Stored student code no longer exists (e.g., deleted by admin) -> clear stale session
+      const storedUser = localStorage.getItem('lugatoz_user');
+      if (storedUser && $userStore.isLoggedIn) {
+        userStore.logout();
+        showRoomSelection = false;
       }
     });
 
@@ -80,6 +104,17 @@
         players: data.room_state.players,
         isHost: me ? me.is_host : false
       });
+      if (data.kicked && data.player_name) {
+        notifications.info(`${data.player_name} oyun yöneticisi tarafından masadan çıkarıldı.`);
+      }
+    });
+
+    socket.on('kicked_from_room', (data) => {
+      socketManager.clearRoomInfo();
+      showRoomSelection = false;
+      showHostKickModal = false;
+      resetGameState();
+      notifications.error(data.message || 'Oyun yöneticisi tarafından masadan çıkarıldınız.');
     });
 
     socket.on('room_topic_updated', (data) => {
@@ -249,18 +284,31 @@
     });
   }
 
+  function handlePageUnload() {
+    if ($gameState.roomCode) {
+      socketManager.emit('leave_room', {});
+    }
+  }
+
   onMount(() => {
     userStore.loadFromStorage();
     checkRoute();
     window.addEventListener('hashchange', checkRoute);
+    window.addEventListener('beforeunload', handlePageUnload);
+    window.addEventListener('pagehide', handlePageUnload);
   });
 
   onDestroy(() => {
     window.removeEventListener('hashchange', checkRoute);
+    window.removeEventListener('beforeunload', handlePageUnload);
+    window.removeEventListener('pagehide', handlePageUnload);
     if (socket) {
       socket.off('connect');
+      socket.off('login_success');
+      socket.off('login_error');
       socket.off('player_joined');
       socket.off('player_left');
+      socket.off('kicked_from_room');
       socket.off('room_topic_updated');
       socket.off('game_started');
       socket.off('submission_progress');
@@ -302,11 +350,21 @@
     socketManager.setRoomInfo(playerName, roomCode, selectedGrade, selectedTheme);
 
     socketManager.emit('join_game', {
+      user_id: $userStore.userId,
       player_name: playerName,
       room_code: roomCode,
       grade: selectedGrade,
       theme: selectedTheme,
       guest_seen_questions: getGuestSeenQuestions()
+    });
+  }
+
+  function kickPlayerMidgame(player) {
+    if (!confirm(`"${player.name}" oyuncusunu oyundan atmak istediğinizden emin misiniz?`)) {
+      return;
+    }
+    socketManager.emit('kick_player', {
+      target_socket_id: player.socket_id
     });
   }
 
@@ -334,7 +392,6 @@
     />
   {:else if $gameState.phase === 'home'}
     <Home
-      initialName={playerName}
       initialGrade={selectedGrade}
       initialTheme={selectedTheme}
       onEntrySubmit={handleEntrySubmit}
@@ -351,6 +408,69 @@
     <FinalTest />
   {:else if $gameState.phase === 'game_over'}
     <GameOver />
+  {/if}
+  {#if canShowMidgameKick}
+    <button
+      type="button"
+      on:click={() => showHostKickModal = true}
+      class="fixed top-4 left-4 bg-white/95 hover:bg-white text-gray-800 border-2 border-cyan-400 px-3.5 py-2 rounded-full shadow-lg z-40 text-xs font-bold flex items-center gap-1.5"
+    >
+      <span>👑</span>
+      <span>Oyuncu Yönet ({$gameState.players.length})</span>
+    </button>
+  {/if}
+
+  {#if showHostKickModal && canShowMidgameKick}
+    <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+    <div
+      class="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+      on:click={() => showHostKickModal = false}
+      on:keydown={(e) => e.key === 'Escape' && (showHostKickModal = false)}
+      role="dialog"
+      aria-modal="true"
+      tabindex="-1"
+    >
+      <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+      <div
+        class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl"
+        on:click|stopPropagation
+        on:keydown|stopPropagation
+        role="document"
+      >
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-xl font-bold text-gray-800">👑 Masadaki Oyuncular</h3>
+          <button
+            type="button"
+            on:click={() => showHostKickModal = false}
+            class="text-gray-500 hover:text-gray-800 font-bold text-xl px-2"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="space-y-2.5">
+          {#each $gameState.players as player (player.socket_id)}
+            <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-gray-50 border border-gray-200">
+              <div>
+                <span class="font-bold text-gray-800">{player.name}</span>
+                {#if player.is_host}
+                  <span class="ml-2 text-xs bg-cyan-100 text-cyan-800 px-2 py-0.5 rounded-full font-semibold">Yönetici</span>
+                {/if}
+              </div>
+              {#if player.socket_id !== $gameState.playerId}
+                <button
+                  type="button"
+                  on:click={() => kickPlayerMidgame(player)}
+                  class="bg-red-500 hover:bg-red-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg"
+                >
+                  Masadan At
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </div>
+    </div>
   {/if}
 </main>
 

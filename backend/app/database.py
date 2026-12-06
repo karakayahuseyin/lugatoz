@@ -54,6 +54,15 @@ def migrate_db():
             "CREATE INDEX IF NOT EXISTS ix_questions_grade_theme ON questions (grade, theme)"
         ))
 
+        # users tablosuna öğretmen kod yönetimi için yeni sütunlar (sorulara dokunulmaz)
+        user_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()}
+        if "class_label" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN class_label VARCHAR(50)"))
+            print("Migration: users.class_label eklendi")
+        if "needs_name" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN needs_name BOOLEAN DEFAULT 0"))
+            print("Migration: users.needs_name eklendi")
+
         # Tek seferlik migrasyon: Eski LügaTöz kullanıcı hesaplarını ve liderlik tablosunu sıfırla
         # (Sorulara ve temalara KESİNLİKLE dokunulmaz!)
         migration_key = "reset_users_for_tarihtoz_v1"

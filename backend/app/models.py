@@ -3,14 +3,14 @@ from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Text, DateT
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 from datetime import datetime
-import random
+import secrets
 
 Base = declarative_base()
 
 
 def generate_user_id():
-    """Generate a unique 5-digit user ID"""
-    return random.randint(10000, 99999)
+    """Generate a cryptographically random 6-digit student code (100000-999999)"""
+    return secrets.randbelow(900000) + 100000
 
 
 class Theme(Base):
@@ -119,12 +119,14 @@ class QuestionStats(Base):
 
 
 class User(Base):
-    """User account model"""
+    """User account model (teacher-issued unique 6-digit code)"""
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, unique=True, nullable=False, index=True)  # 5-digit unique ID
-    username = Column(String(50), unique=True, nullable=False, index=True)  # Unique username
+    user_id = Column(Integer, unique=True, nullable=False, index=True)  # Unique 6-digit student code
+    username = Column(String(50), unique=True, nullable=False, index=True)  # Unique student name
+    class_label = Column(String(50), nullable=True)  # Optional class/group tag (e.g. "5-A")
+    needs_name = Column(Boolean, default=False)  # True for unnamed teacher-issued codes until first login
     created_at = Column(DateTime, default=datetime.utcnow)
     last_login = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     is_active = Column(Boolean, default=True)

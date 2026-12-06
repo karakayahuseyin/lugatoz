@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .curriculum import get_topic_info
+from .profanity import contains_profanity
 
 
 def select_non_repeating_questions(
@@ -217,6 +218,7 @@ class GameRoom:
         self.grade: Optional[str] = None
         self.theme: Optional[str] = None
         self.created_at = time.time()
+        self.last_activity = time.time()
         self.final_test_start_time: Optional[float] = None
         self.final_test_duration = 120  # 120 seconds for concept matching activity
         self.final_test_questions: List[Dict] = []
@@ -224,10 +226,15 @@ class GameRoom:
         self.final_results_shown: bool = False
         self._lock = threading.Lock()  # Lock for thread-safe operations
 
+    def touch(self):
+        """Update last activity timestamp"""
+        self.last_activity = time.time()
+
     def set_topic(self, grade: Optional[str], theme: Optional[str]):
         """Set grade and theme for this room"""
         self.grade = grade
         self.theme = theme
+        self.touch()
 
     def get_topic_info(self) -> Optional[Dict]:
         """Return structured topic metadata for this room"""
@@ -251,18 +258,49 @@ class GameRoom:
             is_host=is_host,
             color=player_color
         )
+        self.touch()
         return True
 
     def remove_player(self, socket_id: str):
-        """Remove player"""
+        """Remove player and prune their stale round entries if any"""
         if socket_id in self.players:
             was_host = self.players[socket_id].is_host
             del self.players[socket_id]
+            self.touch()
 
             # If host left, assign new host
             if was_host and self.players:
                 next_player = next(iter(self.players.values()))
                 next_player.is_host = True
+
+    def check_advance_after_player_removal(self) -> Optional[str]:
+        """
+        After removing a player mid-game, check if the current phase is now
+        ready to advance immediately (prevents stuck rounds).
+        Returns the new phase name if advanced, else None.
+        """
+        with self._lock:
+            if not self.players:
+                return None
+
+            if self.phase == GamePhase.SUBMITTING_FAKE and self.current_round < len(self.rounds):
+                current_round = self.rounds[self.current_round]
+                if all(pid in current_round.fake_answers for pid in self.players):
+                    self._prepare_voting()
+                    return GamePhase.VOTING.value
+
+            elif self.phase == GamePhase.VOTING and self.current_round < len(self.rounds):
+                current_round = self.rounds[self.current_round]
+                if all(pid in current_round.votes for pid in self.players):
+                    self._calculate_scores()
+                    self.phase = GamePhase.SHOWING_RESULTS
+                    return GamePhase.SHOWING_RESULTS.value
+
+            elif self.phase == GamePhase.FINAL_TEST:
+                if self.all_players_submitted_final():
+                    return GamePhase.GAME_OVER.value
+
+            return None
 
     def start_game(self, questions: List[Dict], preselected: bool = False) -> bool:
         """Start game using ONLY the provided topic-filtered questions"""
@@ -414,6 +452,10 @@ class GameRoom:
 
                 return True, None
 
+            # Reject profanity in fake answers
+            if contains_profanity(fake_answer):
+                return False, "profanity"
+
             # Reject correct answer or disallowed answers ("Kabul Edilmeyecek Yanıtlar")
             disallowed_reason = check_fake_answer_disallowed(
                 fake_answer,
@@ -435,6 +477,7 @@ class GameRoom:
             player = self.players[socket_id]
             player.submitted_answer = normalized_answer
             player.submit_time = submit_time
+            self.touch()
 
             if time_taken > 20:
                 player.score -= 100
@@ -498,6 +541,7 @@ class GameRoom:
             player = self.players[socket_id]
             player.voted_answer = normalized_choice
             player.vote_time = vote_time
+            self.touch()
 
             if time_taken > 10:
                 player.score -= 100
@@ -574,6 +618,7 @@ class GameRoom:
 
             player.final_answers = cleaned
             player.final_submitted = True
+            self.touch()
             return True
 
     def all_players_submitted_final(self) -> bool:
