@@ -1787,9 +1787,3 @@
     </div>
   {/if}
 </div>
-
-<style>
-  :global(body) {
-    background: transparent;
-  }
-</style>

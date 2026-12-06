@@ -10,6 +10,8 @@ class SocketManager {
     this.lastGrade = null;
     this.lastTheme = null;
     this.isReconnecting = false;
+    // Queue listeners registered before connect() (e.g. child component onMount)
+    this.pendingListeners = [];
   }
 
   connect() {
@@ -26,6 +28,12 @@ class SocketManager {
       reconnectionAttempts: 10,
       timeout: 20000
     });
+
+    // Attach any listeners that were registered before connect() was called
+    for (const { event, callback } of this.pendingListeners) {
+      this.socket.on(event, callback);
+    }
+    this.pendingListeners = [];
 
     this.socket.on('connect', () => {
       this.connected = true;
@@ -89,9 +97,13 @@ class SocketManager {
       this.socket = null;
       this.connected = false;
     }
+    this.pendingListeners = [];
   }
 
   emit(event, data) {
+    if (!this.socket) {
+      this.connect();
+    }
     if (this.socket) {
       this.socket.emit(event, data);
     }
@@ -100,6 +112,8 @@ class SocketManager {
   on(event, callback) {
     if (this.socket) {
       this.socket.on(event, callback);
+    } else {
+      this.pendingListeners.push({ event, callback });
     }
   }
 
@@ -107,6 +121,11 @@ class SocketManager {
     if (this.socket) {
       this.socket.off(event, callback);
     }
+    this.pendingListeners = this.pendingListeners.filter((item) => {
+      if (item.event !== event) return true;
+      if (callback && item.callback !== callback) return true;
+      return false;
+    });
   }
 
   getSocket() {

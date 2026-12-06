@@ -20,6 +20,8 @@
   let claimNameInput = '';
   let loggingIn = false;
   let claimingName = false;
+  let loginTimeout = null;
+  let claimTimeout = null;
 
   let selectedGrade = initialGrade || null;
   let selectedTheme = initialTheme || null;
@@ -52,6 +54,7 @@
   );
 
   function onLoginSuccess(data) {
+    if (loginTimeout) clearTimeout(loginTimeout);
     loggingIn = false;
     userStore.login(data.user_id, data.username, data.needs_name, data.class_label);
     codeInput = '';
@@ -63,6 +66,7 @@
   }
 
   function onLoginError(data) {
+    if (loginTimeout) clearTimeout(loginTimeout);
     if (loggingIn) {
       notifications.error(data.message || 'Giriş kodu geçersiz!');
     }
@@ -70,6 +74,7 @@
   }
 
   function onNameClaimSuccess(data) {
+    if (claimTimeout) clearTimeout(claimTimeout);
     claimingName = false;
     userStore.claimName(data.username);
     claimNameInput = '';
@@ -77,6 +82,7 @@
   }
 
   function onNameClaimError(data) {
+    if (claimTimeout) clearTimeout(claimTimeout);
     claimingName = false;
     notifications.error(data.message || 'İsim kaydedilemedi!');
   }
@@ -93,6 +99,8 @@
   });
 
   onDestroy(() => {
+    if (loginTimeout) clearTimeout(loginTimeout);
+    if (claimTimeout) clearTimeout(claimTimeout);
     socketManager.off('login_success', onLoginSuccess);
     socketManager.off('login_error', onLoginError);
     socketManager.off('name_claim_success', onNameClaimSuccess);
@@ -108,6 +116,13 @@
 
     const parsed = parseInt(raw, 10);
     loggingIn = true;
+    if (loginTimeout) clearTimeout(loginTimeout);
+    loginTimeout = setTimeout(() => {
+      if (loggingIn) {
+        loggingIn = false;
+        notifications.error('Sunucudan yanıt alınamadı. Lütfen tekrar deneyin.');
+      }
+    }, 8000);
     socketManager.emit('login_user', { user_id: parsed });
   }
 
@@ -118,6 +133,13 @@
       return;
     }
     claimingName = true;
+    if (claimTimeout) clearTimeout(claimTimeout);
+    claimTimeout = setTimeout(() => {
+      if (claimingName) {
+        claimingName = false;
+        notifications.error('Sunucudan yanıt alınamadı. Lütfen tekrar deneyin.');
+      }
+    }, 8000);
     socketManager.emit('claim_student_name', { username: clean });
   }
 
