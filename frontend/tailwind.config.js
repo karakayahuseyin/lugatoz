@@ -1,3 +1,5 @@
+import colors from 'tailwindcss/colors';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -13,7 +15,10 @@ export default {
         danger: '#ef4444',      // Kırmızı (hata mesajları için)
         warning: '#84cc16',     // Limon Yeşili
         turquoise: '#06b6d4',   // Turkuaz
-        lime: '#84cc16',        // Limon Yeşili
+        lime: {
+          ...colors.lime,
+          DEFAULT: '#84cc16',   // Limon Yeşili (varsayılan lime-* tonlarını korur)
+        },
       }
     },
   },
