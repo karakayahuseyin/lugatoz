@@ -392,6 +392,7 @@
     />
   {:else if $gameState.phase === 'home'}
     <Home
+      initialName={playerName}
       initialGrade={selectedGrade}
       initialTheme={selectedTheme}
       onEntrySubmit={handleEntrySubmit}

@@ -7,7 +7,8 @@
     DEFAULT_CURRICULUM,
     ALL_THEMES_SLUG,
     ALL_THEMES_LABEL,
-    fetchCurriculum
+    fetchCurriculum,
+    getSectionEmoji
   } from '../utils/curriculum';
   import HowToPlay from './HowToPlay.svelte';
   import { getPlayerColor } from '../utils/colors';
@@ -122,7 +123,7 @@
         <div>
           <p class="text-xs font-semibold text-gray-500 uppercase tracking-wide">Seçili Konu</p>
           <p class="text-lg font-bold text-cyan-900 mt-0.5">
-            {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+            {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
           </p>
           {#if activeQuestionCount !== null}
             <p class="text-xs mt-1 {activeQuestionCount > 0 ? 'text-green-700 font-semibold' : 'text-amber-700 font-semibold'}">

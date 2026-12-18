@@ -270,30 +270,78 @@ async def connect(sid, environ):
 
 @sio.on('register_user')
 async def handle_register_user(sid, data):
-    """Self-registration is disabled: students must use teacher-issued unique codes."""
-    await sio.emit('register_error', {
-        'message': 'Kayıt işlemi öğretmen tarafından admin panelinden yapılır. Lütfen öğretmeninizin verdiği giriş kodunu kullanın.'
-    }, room=sid)
+    """Register a new user account (with profanity filter)"""
+    username = " ".join((data.get('username') or '').strip().split())
 
+    if not username or len(username) < 3:
+        await sio.emit('register_error', {
+            'message': 'Kullanıcı adı en az 3 karakter olmalıdır!'
+        }, room=sid)
+        return
 
-@sio.on('login_user')
-async def handle_login_user(sid, data):
-    """Login strictly with teacher-issued unique student code"""
-    raw_user_id = data.get('user_id')
-    try:
-        user_id = int(str(raw_user_id).strip())
-    except (TypeError, ValueError):
-        await sio.emit('login_error', {
-            'message': 'Lütfen öğretmeninizin verdiği geçerli giriş kodunu girin!'
+    if len(username) > 50:
+        await sio.emit('register_error', {
+            'message': 'Kullanıcı adı en fazla 50 karakter olabilir!'
+        }, room=sid)
+        return
+
+    if contains_profanity(username):
+        await sio.emit('register_error', {
+            'message': 'Uygunsuz ifade içeren bir kullanıcı adı seçilemez!'
         }, room=sid)
         return
 
     db = SessionLocal()
     try:
-        user = get_user_by_id(db, user_id)
+        user = create_user(db, username)
+        if not user:
+            await sio.emit('register_error', {
+                'message': 'Bu kullanıcı adı zaten kullanılıyor!'
+            }, room=sid)
+            return
+
+        socket_users[sid] = user.user_id
+        current_room = get_player_room(sid)
+        if current_room and sid in current_room.players:
+            current_room.players[sid].user_id = user.user_id
+
+        await sio.emit('register_success', {
+            'user_id': user.user_id,
+            'username': user.username,
+            'needs_name': False,
+            'class_label': user.class_label
+        }, room=sid)
+    finally:
+        db.close()
+
+
+@sio.on('login_user')
+async def handle_login_user(sid, data):
+    """Login with user_id or username"""
+    raw_user_id = data.get('user_id')
+    username = data.get('username')
+
+    user_id = None
+    if raw_user_id is not None and str(raw_user_id).strip():
+        try:
+            user_id = int(str(raw_user_id).strip())
+        except (TypeError, ValueError):
+            await sio.emit('login_error', {
+                'message': 'Geçersiz kullanıcı ID!'
+            }, room=sid)
+            return
+
+    db = SessionLocal()
+    try:
+        user = None
+        if user_id is not None:
+            user = get_user_by_id(db, user_id)
+        elif username:
+            user = get_user_by_username(db, username)
+
         if not user or not user.is_active:
             await sio.emit('login_error', {
-                'message': 'Giriş kodu bulunamadı! Lütfen öğretmeninizden aldığınız kodu kontrol edin.'
+                'message': 'Kullanıcı bulunamadı!'
             }, room=sid)
             return
 
@@ -591,44 +639,35 @@ async def disconnect(sid):
 
 @sio.on('join_game')
 async def handle_join_game(sid, data):
-    """Join a specific game table using teacher-issued unique student code"""
+    """Join a specific game table (supports both logged-in users and guest players)"""
     room_code = data.get('room_code', 'ALI_KUSCU')
     grade = data.get('grade')
     theme = data.get('theme')
+    raw_name = " ".join((data.get('player_name') or '').strip().split())
 
-    # Verify teacher-issued student code (from active socket session or payload user_id)
     user_id = socket_users.get(sid)
     if not user_id and data.get('user_id'):
         try:
-            user_id = int(str(data.get('user_id')).strip())
+            candidate_id = int(str(data.get('user_id')).strip())
+            db = SessionLocal()
+            try:
+                u = get_user_by_id(db, candidate_id)
+                if u and u.is_active:
+                    user_id = u.user_id
+                    socket_users[sid] = u.user_id
+                    if not raw_name and not u.needs_name:
+                        raw_name = u.username
+            finally:
+                db.close()
         except (TypeError, ValueError):
             user_id = None
 
-    if not user_id:
+    player_name = raw_name or 'Misafir'
+    if len(player_name) < 2 or len(player_name) > 50:
         await sio.emit('error', {
-            'message': 'Oyuna katılmak için öğretmeninizin verdiği giriş kodunu girmelisiniz!'
+            'message': 'İsminiz en az 2, en fazla 50 karakter olmalıdır!'
         }, room=sid)
         return
-
-    db = SessionLocal()
-    try:
-        user = get_user_by_id(db, user_id)
-        if not user or not user.is_active:
-            await sio.emit('error', {
-                'message': 'Geçersiz giriş kodu! Lütfen öğretmeninizden aldığınız kodu kontrol edin.'
-            }, room=sid)
-            return
-
-        if user.needs_name:
-            await sio.emit('error', {
-                'message': 'Masaya katılmadan önce adınızı belirlemelisiniz!'
-            }, room=sid)
-            return
-
-        player_name = user.username
-        socket_users[sid] = user.user_id
-    finally:
-        db.close()
 
     if contains_profanity(player_name):
         await sio.emit('error', {
@@ -636,22 +675,17 @@ async def handle_join_game(sid, data):
         }, room=sid)
         return
 
-    # Prevent same student code from actively sitting in two places simultaneously
-    for other_code, other_room in game_manager.rooms.items():
-        for other_sid, other_player in list(other_room.players.items()):
-            if other_player.user_id == user_id and other_sid != sid:
-                if other_player.is_connected:
-                    await sio.emit('error', {
-                        'message': 'Bu giriş kodu şu anda başka bir masada/cihazda aktif! Aynı kodla aynı anda iki kişi giremez.'
-                    }, room=sid)
-                    return
-                # Clean up stale disconnected ghost of the same student
-                cancel_room_task(other_code, f'remove_player_{other_sid}')
-                other_room.remove_player(other_sid)
-                socket_rooms.pop(other_sid, None)
-                if len(other_room.players) == 0:
-                    cancel_all_room_tasks(other_code)
-                    game_manager.reset_room(other_code)
+    # If logged in, clean up any stale disconnected ghost of this user
+    if user_id:
+        for other_code, other_room in game_manager.rooms.items():
+            for other_sid, other_player in list(other_room.players.items()):
+                if other_player.user_id == user_id and other_sid != sid and not other_player.is_connected:
+                    cancel_room_task(other_code, f'remove_player_{other_sid}')
+                    other_room.remove_player(other_sid)
+                    socket_rooms.pop(other_sid, None)
+                    if len(other_room.players) == 0:
+                        cancel_all_room_tasks(other_code)
+                        game_manager.reset_room(other_code)
 
     room = game_manager.get_room(room_code)
 
@@ -714,7 +748,8 @@ async def handle_join_game(sid, data):
     existing_names = [p.name.lower() for p in room.players.values()]
     if player_name.lower() in existing_names:
         await sio.emit('name_taken', {
-            'message': 'Bu isim bu masada zaten bulunuyor!'
+            'message': 'Bu isim bu masada zaten kullanılıyor! Lütfen farklı bir isim seçin.',
+            'suggested_name': f"{player_name}{len(room.players) + 1}"
         }, room=sid)
         return
 
@@ -728,7 +763,10 @@ async def handle_join_game(sid, data):
     if was_empty and validated_grade:
         room.set_topic(validated_grade, validated_theme)
 
-    room.players[sid].user_id = user_id
+    if user_id:
+        room.players[sid].user_id = user_id
+    else:
+        room.players[sid].guest_seen_questions = _sanitize_guest_seen(data.get('guest_seen_questions'))
 
     socket_rooms[sid] = room_code
     await sio.enter_room(sid, room.room_code)

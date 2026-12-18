@@ -3,7 +3,7 @@
   import HowToPlay from './HowToPlay.svelte';
   import { userStore } from '../stores/userStore';
   import { socketManager } from '../utils/socket';
-  import { DEFAULT_CURRICULUM, fetchCurriculum, formatTopicLabel } from '../utils/curriculum';
+  import { DEFAULT_CURRICULUM, fetchCurriculum, formatTopicLabel, getSectionEmoji } from '../utils/curriculum';
 
   export let playerName = '';
   export let selectedGrade = null;
@@ -149,7 +149,7 @@
 
     {#if selectedTopicLabel}
       <div class="mt-3 inline-flex items-center gap-2 bg-gradient-to-r from-cyan-50 to-lime-50 border-2 border-cyan-300 text-cyan-900 px-4 py-2 rounded-full text-sm font-bold">
-        <span>{selectedGrade === 'dunyanin_enleri' ? '🌍' : '📚'}</span>
+        <span>{getSectionEmoji(selectedGrade)}</span>
         <span>{selectedTopicLabel}</span>
       </div>
     {/if}
@@ -253,7 +253,7 @@
                           ? 'bg-lime-100 text-lime-800 border border-lime-300'
                           : 'bg-amber-100 text-amber-800 border border-amber-200'
                       }">
-                        {room.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {room.topic.label}
+                        {getSectionEmoji(room.grade)} {room.topic.label}
                       </span>
                     </div>
                   {/if}

@@ -29,8 +29,7 @@
         <div class="flex-1">
           <h3 class="text-xl font-bold text-gray-800 mb-2">Sınıf ve Tema Seçin</h3>
           <p class="text-gray-600 text-sm">
-            Giriş ekranında <strong>5, 6, 7, 8. Sınıf</strong> bölümlerinden birini ve o sınıfa ait bir temayı (veya <strong>Tüm Temalar (Karışık)</strong>) seçin ya da
-            <strong>Dünyanın Enleri</strong> bölümüne tema seçmeden doğrudan girin. Oyunda yalnızca seçtiğiniz bölüme ait sorular gelir!
+            Giriş ekranında <strong>5, 6, 7, 8. Sınıf</strong> veya <strong>Genel Kültür</strong> bölümlerinden birini ve o bölüme ait bir temayı (veya <strong>Tüm Temalar (Karışık)</strong>) seçin. Oyunda yalnızca seçtiğiniz bölüme ait sorular gelir!
           </p>
         </div>
       </div>

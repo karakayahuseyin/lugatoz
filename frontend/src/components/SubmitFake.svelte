@@ -3,12 +3,15 @@
   import { gameState, updateGameState } from '../stores/gameStore';
   import { socketManager } from '../utils/socket';
   import { notifications } from '../stores/notificationStore';
+  import { getSectionEmoji } from '../utils/curriculum';
   import Timer from './Timer.svelte';
 
   let fakeAnswer = '';
   let timer;
+  let answerInput;
 
   function submitFakeAnswer() {
+    if ($gameState.submittedAnswer) return;
     if (!fakeAnswer.trim()) {
       notifications.warning('Lütfen bir cevap girin!');
       return;
@@ -17,6 +20,13 @@
     socketManager.emit('submit_fake_answer', {
       answer: fakeAnswer.trim()
     });
+  }
+
+  function handleKeydown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      submitFakeAnswer();
+    }
   }
 
   function handleTimeout() {
@@ -57,6 +67,7 @@
   onMount(() => {
     socketManager.on('fake_answer_submitted', handleFakeSubmitted);
     socketManager.on('answer_rejected', handleAnswerRejected);
+    if (answerInput) answerInput.focus();
   });
 
   onDestroy(() => {
@@ -70,7 +81,7 @@
     {#if $gameState.topic}
       <div class="text-center mb-3">
         <span class="inline-block text-xs font-bold bg-cyan-100 text-cyan-800 px-3 py-1 rounded-full">
-          {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+          {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
         </span>
       </div>
     {/if}
@@ -106,14 +117,17 @@
         </p>
         <textarea
           id="fake-answer-input"
+          bind:this={answerInput}
           bind:value={fakeAnswer}
-          placeholder="Yanlış cevabınızı buraya yazın..."
+          on:keydown={handleKeydown}
+          placeholder="Yanlış cevabınızı buraya yazın... (Enter ile gönder)"
           class="input min-h-[100px] resize-none"
           maxlength="200"
         ></textarea>
-        <p class="text-xs text-gray-400 mt-1 text-right">
-          {fakeAnswer.length} / 200
-        </p>
+        <div class="flex justify-between items-center mt-1 text-xs text-gray-400">
+          <span>Enter ile gönderebilirsiniz</span>
+          <span>{fakeAnswer.length} / 200</span>
+        </div>
       </div>
 
       <button

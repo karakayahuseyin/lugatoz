@@ -1,5 +1,6 @@
 <script>
   import { gameState, resetGameState } from '../stores/gameStore';
+  import { getSectionEmoji } from '../utils/curriculum';
   import { getPlayerColor } from '../utils/colors';
   import { socketManager } from '../utils/socket';
 
@@ -27,7 +28,7 @@
   <div class="text-center mb-8">
     {#if $gameState.topic}
       <span class="inline-block text-xs font-bold bg-cyan-100 text-cyan-800 px-3 py-1 rounded-full mb-3">
-        {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+        {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
       </span>
     {/if}
     <div class="text-7xl mb-3">🏆</div>

@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { DEFAULT_CURRICULUM, fetchCurriculum } from '../utils/curriculum';
+  import { DEFAULT_CURRICULUM, fetchCurriculum, getSectionEmoji } from '../utils/curriculum';
 
   const ADMIN_PASSWORD = 'lugatoz23';
 
@@ -28,14 +28,6 @@
   let editingTheme = null; // { db_id, name }
   let savingTheme = false;
 
-  // Student code generator state
-  let codeGenMode = 'count'; // 'count' | 'names'
-  let codeGenCount = 25;
-  let codeGenNames = '';
-  let codeGenClassLabel = '';
-  let generatingCodes = false;
-  let lastGeneratedCodes = [];
-  let lastSkippedMessages = [];
   let userSearch = '';
   let resettingAllRooms = false;
 
@@ -58,8 +50,8 @@
   };
 
   $: selectedSection = sections.find((s) => s.id === selectedGrade) || null;
-  $: gradeSections = sections.filter((s) => s.has_themes);
-  $: specialSection = sections.find((s) => !s.has_themes) || null;
+  $: gradeSections = sections.filter((s) => !s.is_special);
+  $: specialSections = sections.filter((s) => s.is_special);
   $: selectedThemeObj = selectedSection?.has_themes
     ? selectedSection.themes.find((t) => t.id === selectedTheme) || null
     : null;
@@ -508,79 +500,6 @@
     }
   }
 
-  async function generateStudentCodes() {
-    generatingCodes = true;
-    lastGeneratedCodes = [];
-    lastSkippedMessages = [];
-    try {
-      const payload = {
-        mode: codeGenMode,
-        class_label: codeGenClassLabel.trim() || null
-      };
-
-      if (codeGenMode === 'count') {
-        const parsedCount = parseInt(codeGenCount, 10);
-        if (isNaN(parsedCount) || parsedCount < 1 || parsedCount > 100) {
-          alert('Kod adedi 1 ile 100 arasında olmalıdır!');
-          generatingCodes = false;
-          return;
-        }
-        payload.count = parsedCount;
-      } else {
-        const lines = codeGenNames
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (lines.length === 0) {
-          alert('En az bir öğrenci adı yazın (her satıra bir isim)!');
-          generatingCodes = false;
-          return;
-        }
-        payload.names = lines;
-      }
-
-      const response = await fetch('/api/users/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) {
-        lastGeneratedCodes = data.created || [];
-        lastSkippedMessages = data.skipped || [];
-        if (codeGenMode === 'names') {
-          codeGenNames = '';
-        }
-        await loadUsers();
-      } else {
-        alert(data.detail || 'Kodlar üretilemedi!');
-      }
-    } catch (error) {
-      console.error('Kod üretme hatası:', error);
-      alert('Kodlar üretilirken bir hata oluştu!');
-    } finally {
-      generatingCodes = false;
-    }
-  }
-
-  async function copyCodesToClipboard(list) {
-    if (!list || list.length === 0) return;
-    const text = list
-      .map((u) => {
-        const cls = u.class_label ? ` [${u.class_label}]` : '';
-        const namePart = u.needs_name ? '(İlk girişte isim girecek)' : u.username;
-        return `${u.user_id}\t${namePart}${cls}`;
-      })
-      .join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      alert(`${list.length} öğrenci kodu panoya kopyalandı!`);
-    } catch (e) {
-      prompt('Kodları kopyalamak için Ctrl+C yapın:', text);
-    }
-  }
-
   async function resetAllRooms() {
     if (!confirm('TÜM 20 MASAYI boşaltmak istediğinizden emin misiniz? Masalardaki tüm oyuncular çıkarılacak.')) {
       return;
@@ -818,7 +737,7 @@
             <div class="mb-6">
               <h2 class="text-2xl font-bold text-gray-800 mb-1">Bölüm Seçin</h2>
               <p class="text-sm text-gray-500">
-                Soru eklemek, düzenlemek veya silmek için önce bir sınıf veya Dünyanın Enleri bölümünü seçin.
+                Soru eklemek, düzenlemek veya silmek için önce bir sınıf veya Genel Kültür bölümünü seçin.
               </p>
             </div>
 
@@ -846,35 +765,39 @@
               {/each}
             </div>
 
-            {#if specialSection}
-              <button
-                on:click={() => selectSection(specialSection.id)}
-                class="w-full text-left p-6 rounded-2xl border-2 border-lime-300 bg-gradient-to-r from-lime-50 to-emerald-50 hover:border-lime-500 hover:shadow-lg transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
-              >
-                <div class="flex items-center gap-4">
-                  <span class="text-4xl">🌍</span>
-                  <div>
-                    <div class="flex items-center gap-2">
-                      <h3 class="text-2xl font-bold text-gray-800 group-hover:text-lime-800">{specialSection.name}</h3>
-                      <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-lime-200 text-lime-900">
-                        Ayrı Bölüm
+            {#if specialSections.length > 0}
+              <div class="grid grid-cols-1 gap-4">
+                {#each specialSections as specialSection (specialSection.id)}
+                  <button
+                    on:click={() => selectSection(specialSection.id)}
+                    class="w-full text-left p-6 rounded-2xl border-2 border-lime-300 bg-gradient-to-r from-lime-50 to-emerald-50 hover:border-lime-500 hover:shadow-lg transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
+                  >
+                    <div class="flex items-center gap-4">
+                      <span class="text-4xl">{getSectionEmoji(specialSection.id)}</span>
+                      <div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <h3 class="text-2xl font-bold text-gray-800 group-hover:text-lime-800">{specialSection.name}</h3>
+                          <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-lime-200 text-lime-900">
+                            {specialSection.themes.length} Tema
+                          </span>
+                        </div>
+                        <p class="text-sm text-gray-600 mt-1">
+                          Dünyanın Enleri, Türk İslam Bilginleri, Tarihî Yapılar ve diğer genel kültür temaları.
+                        </p>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-4">
+                      <div class="text-right">
+                        <div class="text-xl font-bold text-lime-800">{specialSection.total_questions} soru</div>
+                        <div class="text-xs text-gray-500">{specialSection.active_questions} aktif</div>
+                      </div>
+                      <span class="text-sm font-bold text-lime-700 group-hover:translate-x-1 transition-transform whitespace-nowrap">
+                        Temaları Gör →
                       </span>
                     </div>
-                    <p class="text-sm text-gray-600 mt-1">
-                      Tema seçimi olmadan doğrudan soru eklenir ve oynanır.
-                    </p>
-                  </div>
-                </div>
-                <div class="flex items-center gap-4">
-                  <div class="text-right">
-                    <div class="text-xl font-bold text-lime-800">{specialSection.total_questions} soru</div>
-                    <div class="text-xs text-gray-500">{specialSection.active_questions} aktif</div>
-                  </div>
-                  <span class="text-sm font-bold text-lime-700 group-hover:translate-x-1 transition-transform">
-                    Soruları Yönet →
-                  </span>
-                </div>
-              </button>
+                  </button>
+                {/each}
+              </div>
             {/if}
 
             {#if uncategorizedCount > 0}
@@ -1078,7 +1001,7 @@
                   {#if selectedThemeObj}
                     {selectedSection.name} › {selectedThemeObj.full_name}
                   {:else if selectedSection}
-                    🌍 {selectedSection.name}
+                    {getSectionEmoji(selectedSection.id)} {selectedSection.name}
                   {:else}
                     Kategorisiz Eski Sorular
                   {/if}
@@ -1506,232 +1429,83 @@
           </div>
         </div>
 
-      <!-- SEKME 3: KULLANICILAR & ÖĞRENCİ GİRİŞ KODLARI -->
+      <!-- SEKME 3: KULLANICILAR -->
       {:else if activeTab === 'users'}
-        <div class="space-y-6">
-          <!-- Öğretmen Tekil Kod Üretme Paneli -->
-          <div class="bg-white rounded-2xl shadow-xl p-6 md:p-8 border-2 border-cyan-200">
-            <h2 class="text-2xl font-bold text-gray-800 mb-1">🔑 Öğrenci Giriş Kodu Üret</h2>
-            <p class="text-sm text-gray-500 mb-4">
-              Her öğrenci için benzersiz (unique) 6 haneli giriş kodu üretin. Öğrenciler oyuna yalnızca bu kodlarla girebilir.
-            </p>
-
-            <div class="flex flex-wrap gap-2 mb-4">
-              <button
-                type="button"
-                on:click={() => codeGenMode = 'count'}
-                class="px-4 py-2 rounded-lg text-sm font-bold border-2 transition-all {
-                  codeGenMode === 'count'
-                    ? 'bg-cyan-500 text-white border-cyan-500'
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-cyan-300'
-                }"
-              >
-                Adetle Toplu Kod Üret
-              </button>
-              <button
-                type="button"
-                on:click={() => codeGenMode = 'names'}
-                class="px-4 py-2 rounded-lg text-sm font-bold border-2 transition-all {
-                  codeGenMode === 'names'
-                    ? 'bg-cyan-500 text-white border-cyan-500'
-                    : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-cyan-300'
-                }"
-              >
-                İsim Listesiyle Kod Üret
-              </button>
-            </div>
-
-            <form on:submit|preventDefault={generateStudentCodes} class="space-y-4">
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {#if codeGenMode === 'count'}
-                  <div>
-                    <label for="code-gen-count" class="block text-sm font-semibold text-gray-700 mb-1.5">
-                      Kaç Adet Kod Üretilsin? (1–100)
-                    </label>
-                    <input
-                      id="code-gen-count"
-                      type="number"
-                      min="1"
-                      max="100"
-                      bind:value={codeGenCount}
-                      class="input"
-                      required
-                    />
-                    <p class="text-xs text-gray-500 mt-1">
-                      Öğrenci bu kodla ilk kez girdiğinde kendi adını (küfür filtresinden geçerek) 1 kez belirler.
-                    </p>
-                  </div>
-                {:else}
-                  <div class="md:col-span-2">
-                    <label for="code-gen-names" class="block text-sm font-semibold text-gray-700 mb-1.5">
-                      Öğrenci İsimleri (Her satıra bir öğrenci)
-                    </label>
-                    <textarea
-                      id="code-gen-names"
-                      bind:value={codeGenNames}
-                      placeholder="Ahmet Yılmaz&#10;Zeynep Kaya&#10;Kerem Demir"
-                      class="input min-h-[110px]"
-                      required
-                    ></textarea>
-                    <p class="text-xs text-gray-500 mt-1">
-                      Her öğrenci için benzersiz 6 haneli kod oluşur; öğrenci oyuna doğrudan bu isimle girer.
-                    </p>
-                  </div>
-                {/if}
-
-                <div>
-                  <label for="code-gen-class" class="block text-sm font-semibold text-gray-700 mb-1.5">
-                    Sınıf / Grup Etiketi (İsteğe bağlı)
-                  </label>
-                  <input
-                    id="code-gen-class"
-                    type="text"
-                    bind:value={codeGenClassLabel}
-                    placeholder="Örn: 5-A, 8-B"
-                    maxlength="50"
-                    class="input"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={generatingCodes}
-                class="btn btn-success {generatingCodes ? 'opacity-50 cursor-not-allowed' : ''}"
-              >
-                {generatingCodes ? 'Üretiliyor...' : '+ Benzersiz Kodları Üret'}
-              </button>
-            </form>
-
-            {#if lastGeneratedCodes.length > 0}
-              <div class="mt-5 bg-green-50 border-2 border-green-300 rounded-xl p-4">
-                <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-                  <p class="font-bold text-green-800 text-sm">
-                    ✓ {lastGeneratedCodes.length} adet benzersiz kod üretildi!
-                  </p>
-                  <button
-                    type="button"
-                    on:click={() => copyCodesToClipboard(lastGeneratedCodes)}
-                    class="px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-bold hover:bg-green-700"
-                  >
-                    📋 Üretilen Kodları Kopyala
-                  </button>
-                </div>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-48 overflow-y-auto">
-                  {#each lastGeneratedCodes as c}
-                    <div class="bg-white border border-green-200 rounded-lg px-3 py-2 text-xs">
-                      <div class="font-mono font-bold text-base text-primary">{c.user_id}</div>
-                      <div class="text-gray-600 truncate">
-                        {c.needs_name ? 'İsimsiz kod' : c.username}
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              </div>
-            {/if}
-
-            {#if lastSkippedMessages.length > 0}
-              <div class="mt-3 bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-800">
-                <strong>Atlanan kayıtlar:</strong> {lastSkippedMessages.join(', ')}
-              </div>
-            {/if}
-          </div>
-
-          <!-- Kayıtlı Kullanıcılar Tablosu -->
-          <div class="bg-white rounded-2xl shadow-xl p-6 md:p-8">
-            <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
-              <h2 class="text-2xl font-bold text-gray-800">Kayıtlı Öğrenci Kodları ({users.length})</h2>
-              <div class="flex flex-wrap gap-2">
-                {#if filteredUsers.length > 0}
-                  <button
-                    type="button"
-                    on:click={() => copyCodesToClipboard(filteredUsers)}
-                    class="btn btn-secondary text-xs py-2 px-4"
-                  >
-                    📋 Kodları Kopyala ({filteredUsers.length})
-                  </button>
-                {/if}
-                {#if users.length > 0}
-                  <button
-                    on:click={deleteAllUsers}
-                    class="btn btn-danger text-xs py-2 px-4"
-                  >
-                    Tüm Kullanıcıları Sıfırla (Sorular Korunur)
-                  </button>
-                {/if}
-              </div>
-            </div>
-
+        <div class="bg-white rounded-2xl shadow-xl p-6 md:p-8">
+          <div class="flex flex-wrap justify-between items-center gap-3 mb-4">
+            <h2 class="text-2xl font-bold text-gray-800">Kayıtlı Kullanıcılar ({users.length})</h2>
             {#if users.length > 0}
-              <div class="mb-4">
-                <input
-                  type="text"
-                  bind:value={userSearch}
-                  placeholder="Kod, öğrenci adı veya sınıf etiketi ile ara..."
-                  class="input py-2 text-sm max-w-md"
-                />
-              </div>
-            {/if}
-
-            {#if users.length === 0}
-              <div class="bg-gray-50 p-8 rounded-lg border-2 border-gray-200 text-center">
-                <p class="text-gray-500 text-lg">Henüz öğrenci giriş kodu üretilmemiş.</p>
-                <p class="text-gray-400 text-sm mt-1">Yukarıdaki panelden öğrencileriniz için tekil kodlar üretebilirsiniz.</p>
-              </div>
-            {:else}
-              <div class="overflow-x-auto">
-                <table class="min-w-full divide-y divide-gray-200">
-                  <thead class="bg-gray-50">
-                    <tr>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Giriş Kodu</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Öğrenci Adı</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sınıf</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Oyun</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Toplam Puan</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Doğruluk</th>
-                      <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Son Giriş</th>
-                      <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">İşlem</th>
-                    </tr>
-                  </thead>
-                  <tbody class="bg-white divide-y divide-gray-200">
-                    {#each filteredUsers as user (user.user_id)}
-                      <tr class="hover:bg-gray-50">
-                        <td class="px-4 py-3 whitespace-nowrap text-sm font-mono font-bold text-primary">{user.user_id}</td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
-                          {#if user.needs_name}
-                            <span class="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">
-                              İlk giriş bekleniyor
-                            </span>
-                          {:else}
-                            {user.username}
-                          {/if}
-                        </td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{user.class_label || '—'}</td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{user.stats?.total_games_played || 0}</td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm font-semibold text-cyan-600">{user.stats?.total_score?.toLocaleString() || 0}</td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {user.stats?.total_questions_answered > 0
-                            ? ((user.stats.total_correct_answers / user.stats.total_questions_answered) * 100).toFixed(1)
-                            : 0}%
-                        </td>
-                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                          {user.last_login ? new Date(user.last_login).toLocaleString('tr-TR') : '—'}
-                        </td>
-                        <td class="px-4 py-3 whitespace-nowrap text-right">
-                          <button
-                            on:click={() => deleteUser(user)}
-                            class="btn btn-danger text-xs py-1.5 px-3"
-                          >
-                            Sil
-                          </button>
-                        </td>
-                      </tr>
-                    {/each}
-                  </tbody>
-                </table>
-              </div>
+              <button
+                on:click={deleteAllUsers}
+                class="btn btn-danger text-xs py-2 px-4"
+              >
+                Tüm Kullanıcıları Sıfırla (Sorular Korunur)
+              </button>
             {/if}
           </div>
+
+          {#if users.length > 0}
+            <div class="mb-4">
+              <input
+                type="text"
+                bind:value={userSearch}
+                placeholder="ID veya kullanıcı adı ile ara..."
+                class="input py-2 text-sm max-w-md"
+              />
+            </div>
+          {/if}
+
+          {#if users.length === 0}
+            <div class="bg-gray-50 p-8 rounded-lg border-2 border-gray-200 text-center">
+              <p class="text-gray-500 text-lg">Henüz kayıtlı kullanıcı yok.</p>
+            </div>
+          {:else}
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                  <tr>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Kullanıcı Adı</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Oyun</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Kazanma</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Toplam Puan</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">En Yüksek</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Doğruluk</th>
+                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Son Giriş</th>
+                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+                  {#each filteredUsers as user (user.user_id)}
+                    <tr class="hover:bg-gray-50">
+                      <td class="px-4 py-3 whitespace-nowrap text-sm font-mono font-bold text-primary">{user.user_id}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">{user.username}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{user.stats?.total_games_played || 0}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">{user.stats?.total_games_won || 0}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm font-semibold text-cyan-600">{user.stats?.total_score?.toLocaleString() || 0}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm font-semibold text-lime-600">{user.stats?.highest_score?.toLocaleString() || 0}</td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                        {user.stats?.total_questions_answered > 0
+                          ? ((user.stats.total_correct_answers / user.stats.total_questions_answered) * 100).toFixed(1)
+                          : 0}%
+                      </td>
+                      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                        {user.last_login ? new Date(user.last_login).toLocaleString('tr-TR') : '—'}
+                      </td>
+                      <td class="px-4 py-3 whitespace-nowrap text-right">
+                        <button
+                          on:click={() => deleteUser(user)}
+                          class="btn btn-danger text-xs py-1.5 px-3"
+                        >
+                          Sil
+                        </button>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
         </div>
 
       <!-- SEKME 4: İSTATİSTİKLER -->

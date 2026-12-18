@@ -89,6 +89,28 @@ def migrate_db():
             )
             print("Migration: eski kullanici hesaplari ve liderlik tablosu sifirlandi (sorular korundu)")
 
+        # Tek seferlik migrasyon: Mevcut 'dunyanin_enleri' sorularını
+        # 'genel_kultur' -> 'dunyanin_enleri' temasına kayıpsız taşı
+        gk_migration_key = "migrate_dunyanin_enleri_to_genel_kultur_v1"
+        gk_applied = conn.execute(
+            text("SELECT 1 FROM system_migrations WHERE key = :k"),
+            {"k": gk_migration_key}
+        ).fetchone()
+        if not gk_applied:
+            moved_res = conn.execute(text(
+                "UPDATE questions SET grade = 'genel_kultur', theme = 'dunyanin_enleri' "
+                "WHERE grade = 'dunyanin_enleri'"
+            ))
+            conn.execute(text(
+                "UPDATE user_seen_questions SET topic_key = 'genel_kultur:dunyanin_enleri' "
+                "WHERE topic_key = 'dunyanin_enleri'"
+            ))
+            conn.execute(
+                text("INSERT INTO system_migrations (key, applied_at) VALUES (:k, CURRENT_TIMESTAMP)"),
+                {"k": gk_migration_key}
+            )
+            print(f"Migration: {moved_res.rowcount} Dunyanin Enleri sorusu Genel Kultur > 1. Dunyanin Enleri altina tasindi")
+
 
 def init_db():
     """Veritabanını başlat, tabloları oluştur ve migrasyonu çalıştır"""
@@ -171,38 +193,38 @@ def init_db():
                     grade="8",
                     theme="bir_kahraman_doguyor",
                 ),
-                # Dünyanın Enleri
+                # Genel Kültür - 1. Dünyanın Enleri
                 Question(
                     question_text="Dünyanın yüz ölçümü bakımından en büyük okyanusu hangisidir?",
                     correct_answer="Pasifik Okyanusu",
                     unacceptable_answers="Büyük Okyanus, pasifik",
                     acceptable_answers="Büyük Okyanus, pasifik",
-                    grade="dunyanin_enleri",
-                    theme=None,
+                    grade="genel_kultur",
+                    theme="dunyanin_enleri",
                 ),
                 Question(
                     question_text="Dünyanın deniz seviyesinden en yüksek dağı hangisidir?",
                     correct_answer="Everest Dağı",
                     unacceptable_answers="Everest, Everest Tepesi",
                     acceptable_answers="Everest, Everest Tepesi",
-                    grade="dunyanin_enleri",
-                    theme=None,
+                    grade="genel_kultur",
+                    theme="dunyanin_enleri",
                 ),
                 Question(
                     question_text="Dünyanın yüz ölçümü en büyük kıtası hangisidir?",
                     correct_answer="Asya",
                     unacceptable_answers="Asya Kıtası",
                     acceptable_answers="Asya Kıtası",
-                    grade="dunyanin_enleri",
-                    theme=None,
+                    grade="genel_kultur",
+                    theme="dunyanin_enleri",
                 ),
                 Question(
                     question_text="Dünyanın en büyük sıcak çölü hangisidir?",
                     correct_answer="Sahra Çölü",
                     unacceptable_answers="Sahra, Büyük Sahra",
                     acceptable_answers="Sahra, Büyük Sahra",
-                    grade="dunyanin_enleri",
-                    theme=None,
+                    grade="genel_kultur",
+                    theme="dunyanin_enleri",
                 ),
             ]
             db.add_all(sample_questions)

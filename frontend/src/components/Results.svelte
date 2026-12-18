@@ -1,5 +1,6 @@
 <script>
   import { gameState } from '../stores/gameStore';
+  import { getSectionEmoji } from '../utils/curriculum';
   import Timer from './Timer.svelte';
   import { getPlayerColor } from '../utils/colors';
   import EmojiPicker from './EmojiPicker.svelte';
@@ -47,7 +48,7 @@
     {#if $gameState.topic}
       <div class="text-center mb-3">
         <span class="inline-block text-xs font-bold bg-cyan-100 text-cyan-800 px-3 py-1 rounded-full">
-          {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+          {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
         </span>
       </div>
     {/if}

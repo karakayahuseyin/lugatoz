@@ -3,6 +3,7 @@
   import { gameState, updateGameState } from '../stores/gameStore';
   import { socketManager } from '../utils/socket';
   import { notifications } from '../stores/notificationStore';
+  import { getSectionEmoji } from '../utils/curriculum';
   import Timer from './Timer.svelte';
 
   let selectedAnswer = null;
@@ -52,6 +53,13 @@
     }
   }
 
+  function handleWindowKeydown(event) {
+    if (event.key === 'Enter' && selectedAnswer && !$gameState.votedAnswer && !timeoutReached) {
+      event.preventDefault();
+      submitVote();
+    }
+  }
+
   onMount(() => {
     socketManager.on('vote_submitted', handleVoteSubmitted);
     socketManager.on('vote_rejected', handleVoteRejected);
@@ -63,12 +71,14 @@
   });
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <div class="card max-w-3xl w-full">
   <div class="mb-6">
     {#if $gameState.topic}
       <div class="text-center mb-3">
         <span class="inline-block text-xs font-bold bg-cyan-100 text-cyan-800 px-3 py-1 rounded-full">
-          {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+          {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
         </span>
       </div>
     {/if}

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""TarihTöz müfredat yapısı: Sınıflar, dinamik Temalar, Tüm Temalar (Karışık) ve Dünyanın Enleri"""
+"""TarihTöz müfredat yapısı: Sınıflar (5-8), Genel Kültür ve dinamik Temalar"""
 import re
 from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
-from .models import Theme
+from .models import Theme, SystemMigration
 
 ALL_THEMES_SLUG = "__all__"
 ALL_THEMES_LABEL = "Tüm Temalar (Karışık)"
@@ -28,12 +28,22 @@ DEFAULT_THEMES_8 = [
     {"slug": "ataturkun_olumu_ve_sonrasi", "order": 7, "name": "Atatürk'ün Ölümü ve Sonrası"},
 ]
 
+DEFAULT_THEMES_GENEL_KULTUR = [
+    {"slug": "dunyanin_enleri", "order": 1, "name": "Dünyanın Enleri"},
+    {"slug": "turk_islam_bilginleri", "order": 2, "name": "Türk İslam Bilginleri"},
+    {"slug": "tarihi_yapilar", "order": 3, "name": "Tarihî Yapılar ve Şehirler"},
+    {"slug": "ilkler_ve_icatlar", "order": 4, "name": "İlkler ve İcatlar"},
+    {"slug": "turk_kulturu", "order": 5, "name": "Türk Kültürü ve Gelenekleri"},
+    {"slug": "elazig_ve_yoresi", "order": 6, "name": "Elazığ ve Yöresi"},
+    {"slug": "bilim_ve_doga", "order": 7, "name": "Bilim ve Doğa"},
+]
+
 SECTIONS: List[Dict] = [
-    {"id": "5", "name": "5. Sınıf", "short_name": "5. Sınıf", "has_themes": True},
-    {"id": "6", "name": "6. Sınıf", "short_name": "6. Sınıf", "has_themes": True},
-    {"id": "7", "name": "7. Sınıf", "short_name": "7. Sınıf", "has_themes": True},
-    {"id": "8", "name": "8. Sınıf", "short_name": "8. Sınıf", "has_themes": True},
-    {"id": "dunyanin_enleri", "name": "Dünyanın Enleri", "short_name": "Dünyanın Enleri", "has_themes": False},
+    {"id": "5", "name": "5. Sınıf", "short_name": "5. Sınıf", "has_themes": True, "is_special": False},
+    {"id": "6", "name": "6. Sınıf", "short_name": "6. Sınıf", "has_themes": True, "is_special": False},
+    {"id": "7", "name": "7. Sınıf", "short_name": "7. Sınıf", "has_themes": True, "is_special": False},
+    {"id": "8", "name": "8. Sınıf", "short_name": "8. Sınıf", "has_themes": True, "is_special": False},
+    {"id": "genel_kultur", "name": "Genel Kültür", "short_name": "Genel Kültür", "has_themes": True, "is_special": True},
 ]
 
 _SECTION_MAP: Dict[str, Dict] = {section["id"]: section for section in SECTIONS}
@@ -91,29 +101,51 @@ def _with_session(db: Optional[Session]):
 
 
 def seed_default_themes(db: Session):
-    """Seed initial default themes when the themes table is empty."""
-    if db.query(Theme).count() > 0:
-        return
-
-    rows: List[Theme] = []
-    for grade_id in ("5", "6", "7"):
-        for t in DEFAULT_THEMES_5_6_7:
+    """Seed initial default themes for grades 5-8 and one-time seed for Genel Kültür."""
+    # 1. Seed 5-8 default themes if themes table is completely empty
+    if db.query(Theme).count() == 0:
+        rows: List[Theme] = []
+        for grade_id in ("5", "6", "7"):
+            for t in DEFAULT_THEMES_5_6_7:
+                rows.append(Theme(
+                    grade=grade_id,
+                    slug=t["slug"],
+                    name=t["name"],
+                    display_order=t["order"],
+                ))
+        for t in DEFAULT_THEMES_8:
             rows.append(Theme(
-                grade=grade_id,
+                grade="8",
                 slug=t["slug"],
                 name=t["name"],
                 display_order=t["order"],
             ))
-    for t in DEFAULT_THEMES_8:
-        rows.append(Theme(
-            grade="8",
-            slug=t["slug"],
-            name=t["name"],
-            display_order=t["order"],
-        ))
-    db.add_all(rows)
-    db.commit()
-    print(f"{len(rows)} varsayilan tema olusturuldu")
+        db.add_all(rows)
+        db.commit()
+        print(f"{len(rows)} varsayilan sinif temasi olusturuldu")
+
+    # 2. One-time idempotent seed for Genel Kültür's 7 themes (works on existing DBs too!)
+    gk_seed_key = "seed_genel_kultur_themes_v1"
+    already_seeded = db.query(SystemMigration).filter(SystemMigration.key == gk_seed_key).first()
+    if not already_seeded:
+        existing_gk_slugs = {
+            row[0]
+            for row in db.query(Theme.slug).filter(Theme.grade == "genel_kultur").all()
+        }
+        added = 0
+        for t in DEFAULT_THEMES_GENEL_KULTUR:
+            if t["slug"] not in existing_gk_slugs:
+                db.add(Theme(
+                    grade="genel_kultur",
+                    slug=t["slug"],
+                    name=t["name"],
+                    display_order=t["order"],
+                ))
+                added += 1
+        db.add(SystemMigration(key=gk_seed_key))
+        db.commit()
+        if added:
+            print(f"{added} Genel Kultur temasi olusturuldu")
 
 
 def get_curriculum(db: Optional[Session] = None) -> List[Dict]:
@@ -198,7 +230,7 @@ def validate_grade_and_theme(
         return grade, None
 
     if not theme or not is_valid_theme(grade, theme, db=db, allow_all=allow_all):
-        raise ValueError("Seçilen sınıf için geçerli bir tema seçilmelidir!")
+        raise ValueError("Seçilen bölüm için geçerli bir tema seçilmelidir!")
 
     return grade, theme
 

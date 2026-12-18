@@ -1,4 +1,4 @@
-// TarihTöz müfredat yapısı: Sınıflar, dinamik Temalar, Tüm Temalar (Karışık) ve Dünyanın Enleri
+// TarihTöz müfredat yapısı: Sınıflar (5-8), Genel Kültür ve dinamik Temalar
 
 export const ALL_THEMES_SLUG = '__all__';
 export const ALL_THEMES_LABEL = 'Tüm Temalar (Karışık)';
@@ -22,12 +22,23 @@ const THEMES_8 = [
   { id: 'ataturkun_olumu_ve_sonrasi', order: 7, name: "Atatürk'ün Ölümü ve Sonrası", full_name: "7. Atatürk'ün Ölümü ve Sonrası", active_questions: 0, total_questions: 0 },
 ];
 
+const THEMES_GENEL_KULTUR = [
+  { id: 'dunyanin_enleri', order: 1, name: 'Dünyanın Enleri', full_name: '1. Dünyanın Enleri', active_questions: 0, total_questions: 0 },
+  { id: 'turk_islam_bilginleri', order: 2, name: 'Türk İslam Bilginleri', full_name: '2. Türk İslam Bilginleri', active_questions: 0, total_questions: 0 },
+  { id: 'tarihi_yapilar', order: 3, name: 'Tarihî Yapılar ve Şehirler', full_name: '3. Tarihî Yapılar ve Şehirler', active_questions: 0, total_questions: 0 },
+  { id: 'ilkler_ve_icatlar', order: 4, name: 'İlkler ve İcatlar', full_name: '4. İlkler ve İcatlar', active_questions: 0, total_questions: 0 },
+  { id: 'turk_kulturu', order: 5, name: 'Türk Kültürü ve Gelenekleri', full_name: '5. Türk Kültürü ve Gelenekleri', active_questions: 0, total_questions: 0 },
+  { id: 'elazig_ve_yoresi', order: 6, name: 'Elazığ ve Yöresi', full_name: '6. Elazığ ve Yöresi', active_questions: 0, total_questions: 0 },
+  { id: 'bilim_ve_doga', order: 7, name: 'Bilim ve Doğa', full_name: '7. Bilim ve Doğa', active_questions: 0, total_questions: 0 },
+];
+
 export const DEFAULT_CURRICULUM = [
   {
     id: '5',
     name: '5. Sınıf',
     short_name: '5. Sınıf',
     has_themes: true,
+    is_special: false,
     active_questions: 0,
     total_questions: 0,
     themes: COMMON_THEMES_5_6_7.map((t) => ({ ...t })),
@@ -37,6 +48,7 @@ export const DEFAULT_CURRICULUM = [
     name: '6. Sınıf',
     short_name: '6. Sınıf',
     has_themes: true,
+    is_special: false,
     active_questions: 0,
     total_questions: 0,
     themes: COMMON_THEMES_5_6_7.map((t) => ({ ...t })),
@@ -46,6 +58,7 @@ export const DEFAULT_CURRICULUM = [
     name: '7. Sınıf',
     short_name: '7. Sınıf',
     has_themes: true,
+    is_special: false,
     active_questions: 0,
     total_questions: 0,
     themes: COMMON_THEMES_5_6_7.map((t) => ({ ...t })),
@@ -55,20 +68,28 @@ export const DEFAULT_CURRICULUM = [
     name: '8. Sınıf',
     short_name: '8. Sınıf',
     has_themes: true,
+    is_special: false,
     active_questions: 0,
     total_questions: 0,
     themes: THEMES_8.map((t) => ({ ...t })),
   },
   {
-    id: 'dunyanin_enleri',
-    name: 'Dünyanın Enleri',
-    short_name: 'Dünyanın Enleri',
-    has_themes: false,
+    id: 'genel_kultur',
+    name: 'Genel Kültür',
+    short_name: 'Genel Kültür',
+    has_themes: true,
+    is_special: true,
     active_questions: 0,
     total_questions: 0,
-    themes: [],
+    themes: THEMES_GENEL_KULTUR.map((t) => ({ ...t })),
   },
 ];
+
+export function getSectionEmoji(gradeId) {
+  if (gradeId === 'genel_kultur') return '🌍';
+  if (gradeId === 'dunyanin_enleri') return '🌍';
+  return '📚';
+}
 
 export async function fetchCurriculum() {
   try {

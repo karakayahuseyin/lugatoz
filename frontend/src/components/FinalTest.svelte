@@ -3,6 +3,7 @@
   import { gameState } from '../stores/gameStore';
   import { socketManager } from '../utils/socket';
   import { notifications } from '../stores/notificationStore';
+  import { getSectionEmoji } from '../utils/curriculum';
   import Timer from './Timer.svelte';
 
   // matches: { [questionIndex: number]: { id: string, text: string } }
@@ -239,7 +240,7 @@
       <div class="text-center md:text-left">
         {#if $gameState.topic}
           <span class="inline-block text-xs font-bold bg-cyan-100 text-cyan-800 px-3 py-1 rounded-full mb-2">
-            {$gameState.topic.grade === 'dunyanin_enleri' ? '🌍' : '📚'} {$gameState.topic.label}
+            {getSectionEmoji($gameState.topic.grade)} {$gameState.topic.label}
           </span>
         {/if}
         <h1 class="text-3xl md:text-4xl font-bold text-primary">Kavram Eşleştirme</h1>
